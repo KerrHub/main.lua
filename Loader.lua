@@ -16,7 +16,7 @@ local Config = {
 	KickOnWrongGame = true, -- Automatically kicks player if running on an unsupported/other game
 	KickMessage = "[Kerr hub] This script is not supported in this game. You have been kicked.",
 	LogoUrl = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png/refs/heads/main/ee9e294b-1188-4e15-a17d-e98e53669cdb.jpeg",
-	BackgroundUrl = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png/refs/heads/main/_.jpeg",
+	BackgroundUrl = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png/refs/heads/main/f9d8d2c95402b5de722320b49b4e55ba.jpg",
 	BackgroundTransparency = 0.72, -- Lower = clearer background photo, higher = deeper obsidian contrast
 	Games = {
 		{
