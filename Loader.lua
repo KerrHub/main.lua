@@ -1,4 +1,3 @@
--- Kerr hub Black & White Aesthetic Script Loader (Standalone Luau UI)
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
