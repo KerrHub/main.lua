@@ -1,4 +1,3 @@
--- Kerr hub Black & White Aesthetic Script Loader (Standalone Luau UI + Audio-Synced Loading on Matched Game)
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -14,7 +13,9 @@ local CurrentPlaceId = game.PlaceId
 local Config = {
 	FolderName = "Kerr hub",
 	HubName = "Kerr hub",
-	Subtitle = "monochrome loader",
+	Subtitle = "LOADER",
+	LoadingFontStyle = "editorial", -- "editorial" | "cyber" | "classic"
+	LoadingCardScale = 1.16, -- Extra scale multiplier for the loading card
 	FallbackLoadingDuration = 2.5, -- Used if audio length cannot be read
 	MaxLoadingDuration = 25, -- Safety cap so loading never hangs forever
 	LoadingAudioUrl = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png/main/kerrhub_brand_bhd1_audio.ogg",
@@ -79,6 +80,46 @@ local Config = {
 		},
 	},
 }
+
+local LoadingFontPresets = {
+	editorial = {
+		word = Enum.Font.Antique,
+		sub = Enum.Font.Michroma,
+		status = Enum.Font.GothamBold,
+		detail = Enum.Font.RobotoMono,
+		count = Enum.Font.RobotoMono,
+		foot = Enum.Font.PermanentMarker,
+		wordSpacing = 4,
+		subSpacing = 3,
+		statusSpacing = 1,
+	},
+	cyber = {
+		word = Enum.Font.Michroma,
+		sub = Enum.Font.Code,
+		status = Enum.Font.GothamBold,
+		detail = Enum.Font.Code,
+		count = Enum.Font.Code,
+		foot = Enum.Font.RobotoMono,
+		wordSpacing = 3,
+		subSpacing = 2,
+		statusSpacing = 1,
+	},
+	classic = {
+		word = Enum.Font.GothamBold,
+		sub = Enum.Font.GothamMedium,
+		status = Enum.Font.GothamMedium,
+		detail = Enum.Font.Code,
+		count = Enum.Font.Code,
+		foot = Enum.Font.Gotham,
+		wordSpacing = 1,
+		subSpacing = 1,
+		statusSpacing = 0,
+	},
+}
+
+local function getLoadingFonts()
+	return LoadingFontPresets[string.lower(tostring(Config.LoadingFontStyle or "editorial"))] or LoadingFontPresets.editorial
+end
 
 local cachedCurrentGameName = nil
 local hasFetchedGameName = false
@@ -274,7 +315,16 @@ local function startLoadingAudio()
 	return sound, stopAndDestroy
 end
 
--- Audio-synced loading screen
+local function applyTracking(label, spacing)
+	if not spacing or spacing <= 0 then
+		return
+	end
+	pcall(function()
+		label.LetterSpacing = spacing
+	end)
+end
+
+-- Audio-synced loading screen (extra-large card + unique typography)
 local function createLoadingScreen(titleText, subtitleText)
 	local parentGui = getGuiParent()
 	if not parentGui then
@@ -286,6 +336,7 @@ local function createLoadingScreen(titleText, subtitleText)
 		old:Destroy()
 	end
 
+	local fonts = getLoadingFonts()
 	local sound, stopAudio = startLoadingAudio()
 
 	local gui = Instance.new("ScreenGui")
@@ -308,17 +359,17 @@ local function createLoadingScreen(titleText, subtitleText)
 	card.Name = "Card"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromOffset(480, 244)
+	card.Size = UDim2.fromOffset(650, 340)
 	card.BackgroundColor3 = Color3.fromRGB(11, 11, 15)
 	card.BackgroundTransparency = 1
 	card.BorderSizePixel = 0
 	card.Parent = gui
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 24)
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 28)
 
 	local rim = Instance.new("UIStroke")
 	rim.Color = Color3.new(1, 1, 1)
 	rim.Transparency = 1
-	rim.Thickness = 1
+	rim.Thickness = 1.3
 	rim.Parent = card
 
 	local zoom = Instance.new("UIScale")
@@ -326,7 +377,8 @@ local function createLoadingScreen(titleText, subtitleText)
 	zoom.Parent = card
 
 	local texts = {}
-	local function makeLabel(name, text, size, color, font, pos, extra)
+	local strokes = {}
+	local function makeLabel(name, text, size, color, font, pos, extra, tracking, outline)
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = name
 		lbl.BackgroundTransparency = 1
@@ -343,25 +395,64 @@ local function createLoadingScreen(titleText, subtitleText)
 				lbl[k] = v
 			end
 		end
+		applyTracking(lbl, tracking)
+		if outline then
+			local st = Instance.new("UIStroke")
+			st.Color = outline.Color or Color3.new(1, 1, 1)
+			st.Thickness = outline.Thickness or 0.7
+			st.Transparency = 1
+			st.Parent = lbl
+			table.insert(strokes, { stroke = st, maxAlpha = outline.MaxAlpha or 0.35 })
+		end
 		lbl.Parent = card
 		table.insert(texts, lbl)
 		return lbl
 	end
 
-	makeLabel("Word", string.upper(titleText or Config.HubName), 26, Color3.fromRGB(245, 244, 239), Enum.Font.GothamBold, UDim2.fromOffset(36, 30))
-	makeLabel("Sub", string.upper(subtitleText or Config.Subtitle), 11, Color3.fromRGB(165, 165, 174), Enum.Font.GothamMedium, UDim2.fromOffset(38, 60))
+	makeLabel(
+		"Word",
+		string.upper(titleText or Config.HubName),
+		38,
+		Color3.fromRGB(250, 249, 245),
+		fonts.word,
+		UDim2.fromOffset(48, 36),
+		nil,
+		fonts.wordSpacing,
+		{ Color = Color3.fromRGB(255, 255, 255), Thickness = 0.7, MaxAlpha = 0.35 }
+	)
+	makeLabel(
+		"Sub",
+		string.upper(subtitleText or Config.Subtitle),
+		13,
+		Color3.fromRGB(175, 175, 186),
+		fonts.sub,
+		UDim2.fromOffset(50, 82),
+		nil,
+		fonts.subSpacing,
+		nil
+	)
 
-	local status = makeLabel("Status", "Getting the hub ready", 17, Color3.fromRGB(245, 244, 239), Enum.Font.GothamMedium, UDim2.fromOffset(36, 94))
-	local detail = makeLabel("Detail", "", 12, Color3.fromRGB(169, 168, 180), Enum.Font.Code, UDim2.fromOffset(36, 121), {
+	local status = makeLabel(
+		"Status",
+		"Getting the hub ready",
+		22,
+		Color3.fromRGB(245, 244, 239),
+		fonts.status,
+		UDim2.fromOffset(48, 128),
+		nil,
+		fonts.statusSpacing,
+		nil
+	)
+	local detail = makeLabel("Detail", "", 14, Color3.fromRGB(169, 168, 180), fonts.detail, UDim2.fromOffset(48, 164), {
 		AutomaticSize = Enum.AutomaticSize.None,
-		Size = UDim2.new(1, -72, 0, 16),
+		Size = UDim2.new(1, -96, 0, 20),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 
 	local track = Instance.new("Frame")
 	track.Name = "Track"
-	track.Position = UDim2.fromOffset(36, 156)
-	track.Size = UDim2.new(1, -72, 0, 4)
+	track.Position = UDim2.fromOffset(48, 216)
+	track.Size = UDim2.new(1, -96, 0, 7)
 	track.BackgroundColor3 = Color3.new(1, 1, 1)
 	track.BackgroundTransparency = 1
 	track.BorderSizePixel = 0
@@ -377,9 +468,10 @@ local function createLoadingScreen(titleText, subtitleText)
 	fill.Parent = track
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 
-	local count = makeLabel("Count", "0%", 12, Color3.fromRGB(169, 168, 180), Enum.Font.Code, UDim2.fromOffset(36, 171))
-	local foot = makeLabel("Foot", "Synced with loading audio", 12, Color3.fromRGB(120, 120, 132), Enum.Font.Gotham, UDim2.fromOffset(36, 204))
+	local count = makeLabel("Count", "0%", 14, Color3.fromRGB(169, 168, 180), fonts.count, UDim2.fromOffset(48, 240))
+	local foot = makeLabel("Foot", "Synced with loading audio", 15, Color3.fromRGB(140, 140, 154), fonts.foot, UDim2.fromOffset(48, 284))
 
+	local cardScale = tonumber(Config.LoadingCardScale) or 1.16
 	local view = { goal = 0, shown = 0, alpha = 0, leaving = false, gui = gui, sound = sound }
 	local conn
 	conn = RunService.RenderStepped:Connect(function(dt)
@@ -387,8 +479,8 @@ local function createLoadingScreen(titleText, subtitleText)
 		view.shown += (view.goal - view.shown) * math.min(1, dt * 9)
 		local a = view.alpha
 		local cam = workspace.CurrentCamera
-		local fit = cam and math.clamp(math.min(cam.ViewportSize.Y / 1000, cam.ViewportSize.X / 560), 0.55, 1.25) or 1
-		zoom.Scale = fit * (0.965 + 0.035 * a)
+		local fit = cam and math.clamp(math.min(cam.ViewportSize.Y / 780, cam.ViewportSize.X / 720), 0.68, 1.42) or 1
+		zoom.Scale = fit * cardScale * (0.965 + 0.035 * a)
 		shade.BackgroundTransparency = 1 - 0.55 * a
 		card.BackgroundTransparency = 1 - 0.98 * a
 		rim.Transparency = 1 - 0.14 * a
@@ -397,6 +489,9 @@ local function createLoadingScreen(titleText, subtitleText)
 		fill.Size = UDim2.fromScale(math.clamp(view.shown, 0, 1), 1)
 		for _, lbl in ipairs(texts) do
 			lbl.TextTransparency = 1 - a
+		end
+		for _, item in ipairs(strokes) do
+			item.stroke.Transparency = 1 - (item.maxAlpha * a)
 		end
 	end)
 
