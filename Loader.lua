@@ -1,8 +1,10 @@
--- Kerr hub Black & White Aesthetic Script Loader (Standalone Luau UI)
+-- Kerr hub Black & White Aesthetic Script Loader (Standalone Luau UI + Audio-Synced Loading on Matched Game)
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local MarketplaceService = game:GetService("MarketplaceService")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
@@ -13,6 +15,11 @@ local Config = {
 	FolderName = "Kerr hub",
 	HubName = "Kerr hub",
 	Subtitle = "monochrome loader",
+	FallbackLoadingDuration = 2.5, -- Used if audio length cannot be read
+	MaxLoadingDuration = 25, -- Safety cap so loading never hangs forever
+	LoadingAudioUrl = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png/main/kerrhub_brand_bhd1_audio.ogg",
+	LoadingAudioFile = "kerrhub_brand_bhd1_audio.ogg",
+	LoadingAudioVolume = 0.7,
 	AutoRunMatchedPlace = true, -- Only auto-runs if current PlaceId/Name matches a configured game
 	KickOnWrongGame = true, -- Automatically kicks player if running on an unsupported/other game
 	KickMessage = "[Kerr hub] This script is not supported in this game. You have been kicked.",
@@ -153,6 +160,315 @@ local function getGuiParent()
 	return nil
 end
 
+-- Temp asset resolver for images & audio (with raw URL fallback)
+local function ensureFolder()
+	if typeof(makefolder) == "function" then
+		pcall(function()
+			if not (typeof(isfolder) == "function" and isfolder(Config.FolderName)) then
+				makefolder(Config.FolderName)
+			end
+		end)
+	end
+end
+
+local AssetCache = {}
+local function resolveAsset(url, fileName)
+	if type(url) ~= "string" or url == "" then
+		return ""
+	end
+	if AssetCache[url] then
+		return AssetCache[url]
+	end
+	if string.match(url, "^rbxassetid://") or tonumber(url) then
+		local id = tonumber(url) and ("rbxassetid://" .. url) or url
+		AssetCache[url] = id
+		return id
+	end
+	if typeof(getcustomasset) == "function" and typeof(writefile) == "function" and typeof(game.HttpGet) == "function" then
+		ensureFolder()
+		local filePath = Config.FolderName .. "/" .. tostring(fileName)
+		local ok, assetId = pcall(function()
+			if typeof(isfile) == "function" and isfile(filePath) then
+				return getcustomasset(filePath)
+			end
+			local bytes = game:HttpGet(url)
+			if type(bytes) == "string" and #bytes > 0 then
+				writefile(filePath, bytes)
+				return getcustomasset(filePath)
+			end
+			return nil
+		end)
+		if ok and type(assetId) == "string" and assetId ~= "" then
+			AssetCache[url] = assetId
+			return assetId
+		end
+	end
+	AssetCache[url] = url
+	return url
+end
+
+local function applyImage(imageObject, url, fileName, fallbackUrl)
+	if not imageObject then
+		return
+	end
+	if fallbackUrl and fallbackUrl ~= "" then
+		imageObject.Image = fallbackUrl
+	end
+	if not url or url == "" then
+		return
+	end
+	task.spawn(function()
+		local resolved = resolveAsset(url, fileName)
+		if imageObject and imageObject.Parent and resolved and resolved ~= "" then
+			imageObject.Image = resolved
+		end
+	end)
+end
+
+-- Temp audio player for loading screen only (stops and destroys on close)
+local function startLoadingAudio()
+	local url = Config.LoadingAudioUrl
+	if type(url) ~= "string" or url == "" then
+		return nil, nil
+	end
+
+	local soundId = resolveAsset(url, Config.LoadingAudioFile or "kerrhub_brand_bhd1_audio.ogg")
+	if type(soundId) ~= "string" or soundId == "" then
+		return nil, nil
+	end
+
+	local sound = Instance.new("Sound")
+	sound.Name = "KerrHubLoadingAudio"
+	sound.SoundId = soundId
+	sound.Volume = tonumber(Config.LoadingAudioVolume) or 0.7
+	sound.Looped = false
+	sound.Parent = SoundService
+
+	if not sound.IsLoaded then
+		local loaded = false
+		local conn = sound.Loaded:Connect(function()
+			loaded = true
+		end)
+		local t0 = os.clock()
+		while not loaded and (os.clock() - t0) < 2.5 do
+			task.wait(0.05)
+		end
+		if conn then
+			conn:Disconnect()
+		end
+	end
+
+	pcall(function()
+		sound:Play()
+	end)
+
+	local function stopAndDestroy()
+		pcall(function()
+			sound:Stop()
+		end)
+		if sound and sound.Parent then
+			sound:Destroy()
+		end
+	end
+
+	return sound, stopAndDestroy
+end
+
+-- Audio-synced loading screen
+local function createLoadingScreen(titleText, subtitleText)
+	local parentGui = getGuiParent()
+	if not parentGui then
+		return nil
+	end
+
+	local old = parentGui:FindFirstChild("KerrHubLoadingScreen")
+	if old then
+		old:Destroy()
+	end
+
+	local sound, stopAudio = startLoadingAudio()
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "KerrHubLoadingScreen"
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 9500
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = parentGui
+
+	local shade = Instance.new("Frame")
+	shade.Name = "Shade"
+	shade.Size = UDim2.fromScale(1, 1)
+	shade.BackgroundColor3 = Color3.new(0, 0, 0)
+	shade.BackgroundTransparency = 1
+	shade.BorderSizePixel = 0
+	shade.Parent = gui
+
+	local card = Instance.new("Frame")
+	card.Name = "Card"
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	card.Size = UDim2.fromOffset(480, 244)
+	card.BackgroundColor3 = Color3.fromRGB(11, 11, 15)
+	card.BackgroundTransparency = 1
+	card.BorderSizePixel = 0
+	card.Parent = gui
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 24)
+
+	local rim = Instance.new("UIStroke")
+	rim.Color = Color3.new(1, 1, 1)
+	rim.Transparency = 1
+	rim.Thickness = 1
+	rim.Parent = card
+
+	local zoom = Instance.new("UIScale")
+	zoom.Scale = 1
+	zoom.Parent = card
+
+	local texts = {}
+	local function makeLabel(name, text, size, color, font, pos, extra)
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = name
+		lbl.BackgroundTransparency = 1
+		lbl.Font = font or Enum.Font.GothamMedium
+		lbl.TextSize = size
+		lbl.TextColor3 = color
+		lbl.Text = text
+		lbl.TextTransparency = 1
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Position = pos
+		lbl.AutomaticSize = Enum.AutomaticSize.XY
+		if extra then
+			for k, v in pairs(extra) do
+				lbl[k] = v
+			end
+		end
+		lbl.Parent = card
+		table.insert(texts, lbl)
+		return lbl
+	end
+
+	makeLabel("Word", string.upper(titleText or Config.HubName), 26, Color3.fromRGB(245, 244, 239), Enum.Font.GothamBold, UDim2.fromOffset(36, 30))
+	makeLabel("Sub", string.upper(subtitleText or Config.Subtitle), 11, Color3.fromRGB(165, 165, 174), Enum.Font.GothamMedium, UDim2.fromOffset(38, 60))
+
+	local status = makeLabel("Status", "Getting the hub ready", 17, Color3.fromRGB(245, 244, 239), Enum.Font.GothamMedium, UDim2.fromOffset(36, 94))
+	local detail = makeLabel("Detail", "", 12, Color3.fromRGB(169, 168, 180), Enum.Font.Code, UDim2.fromOffset(36, 121), {
+		AutomaticSize = Enum.AutomaticSize.None,
+		Size = UDim2.new(1, -72, 0, 16),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+
+	local track = Instance.new("Frame")
+	track.Name = "Track"
+	track.Position = UDim2.fromOffset(36, 156)
+	track.Size = UDim2.new(1, -72, 0, 4)
+	track.BackgroundColor3 = Color3.new(1, 1, 1)
+	track.BackgroundTransparency = 1
+	track.BorderSizePixel = 0
+	track.Parent = card
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	fill.BackgroundTransparency = 1
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local count = makeLabel("Count", "0%", 12, Color3.fromRGB(169, 168, 180), Enum.Font.Code, UDim2.fromOffset(36, 171))
+	local foot = makeLabel("Foot", "Synced with loading audio", 12, Color3.fromRGB(120, 120, 132), Enum.Font.Gotham, UDim2.fromOffset(36, 204))
+
+	local view = { goal = 0, shown = 0, alpha = 0, leaving = false, gui = gui, sound = sound }
+	local conn
+	conn = RunService.RenderStepped:Connect(function(dt)
+		view.alpha += ((view.leaving and 0 or 1) - view.alpha) * math.min(1, dt * 12)
+		view.shown += (view.goal - view.shown) * math.min(1, dt * 9)
+		local a = view.alpha
+		local cam = workspace.CurrentCamera
+		local fit = cam and math.clamp(math.min(cam.ViewportSize.Y / 1000, cam.ViewportSize.X / 560), 0.55, 1.25) or 1
+		zoom.Scale = fit * (0.965 + 0.035 * a)
+		shade.BackgroundTransparency = 1 - 0.55 * a
+		card.BackgroundTransparency = 1 - 0.98 * a
+		rim.Transparency = 1 - 0.14 * a
+		track.BackgroundTransparency = 1 - 0.12 * a
+		fill.BackgroundTransparency = 1 - a
+		fill.Size = UDim2.fromScale(math.clamp(view.shown, 0, 1), 1)
+		for _, lbl in ipairs(texts) do
+			lbl.TextTransparency = 1 - a
+		end
+	end)
+
+	function view.say(text, small)
+		status.Text = text
+		detail.Text = small or ""
+	end
+
+	function view.setGoal(pct)
+		view.goal = math.clamp(pct, 0, 1)
+		count.Text = string.format("%d%%", math.floor(view.goal * 100 + 0.5))
+	end
+
+	function view.close()
+		if stopAudio then
+			stopAudio()
+			stopAudio = nil
+		end
+		view.leaving = true
+		task.delay(0.38, function()
+			if conn then conn:Disconnect() end
+			if gui and gui.Parent then gui:Destroy() end
+		end)
+	end
+
+	return view
+end
+
+local function playAudioSyncedLoading(titleText, subtitleText, statusText, detailText)
+	local view = createLoadingScreen(titleText, subtitleText)
+	if not view then
+		return
+	end
+
+	local sound = view.sound
+	local ended = false
+	local endedConn = nil
+	if sound then
+		endedConn = sound.Ended:Connect(function()
+			ended = true
+		end)
+	end
+
+	local maxDur = math.max(0.5, tonumber(Config.MaxLoadingDuration) or 25)
+	local fallbackDur = math.max(0.3, tonumber(Config.FallbackLoadingDuration) or 2.5)
+	local startClock = os.clock()
+
+	view.say(statusText or "Getting the hub ready", detailText or "Syncing with audio")
+	while not ended do
+		local elapsed = os.clock() - startClock
+		local length = (sound and sound.TimeLength and sound.TimeLength > 0.2) and sound.TimeLength or fallbackDur
+		local targetDur = math.min(maxDur, length)
+		local pct = math.min(1, elapsed / targetDur)
+		view.setGoal(pct)
+
+		if pct > 0.7 then
+			view.say("Starting", "")
+		end
+		if elapsed >= targetDur then
+			break
+		end
+		task.wait(0.05)
+	end
+
+	if endedConn then
+		endedConn:Disconnect()
+	end
+	view.setGoal(1)
+	task.wait(0.2)
+	view.close()
+end
+
 local ScreenGui = nil
 local isExecutingScript = false
 
@@ -162,12 +478,11 @@ local function destroyLoader()
 	end
 end
 
-local function executeGameScript(gameInfo, buttonRef)
+local function executeGameScript(gameInfo, buttonRef, showLoadingFirst)
 	if isExecutingScript or not gameInfo or typeof(gameInfo.OnRun) ~= "function" then
 		return
 	end
 
-	-- Kick if current game does not match the selected/supported game
 	if not isGameMatch(gameInfo) then
 		kickWrongGame()
 		return
@@ -180,6 +495,15 @@ local function executeGameScript(gameInfo, buttonRef)
 	end
 
 	task.spawn(function()
+		if showLoadingFirst then
+			playAudioSyncedLoading(
+				Config.HubName,
+				tostring(gameInfo.Name),
+				"Matched game found",
+				"Loading " .. tostring(gameInfo.Name)
+			)
+		end
+
 		local ok, err = pcall(gameInfo.OnRun)
 		if ok then
 			destroyLoader()
@@ -200,73 +524,10 @@ local function executeGameScript(gameInfo, buttonRef)
 	end)
 end
 
--- Fast path: execute immediately on matched game without waiting on asset downloads or UI creation
+-- Matched game path: show audio-synced loading screen first, then run game script
 if Config.AutoRunMatchedPlace and hasMatchedGame and matchedGame then
-	executeGameScript(matchedGame, nil)
+	executeGameScript(matchedGame, nil, true)
 	return
-end
-
--- Safe folder creation helper
-local function ensureHubFolder()
-	if typeof(makefolder) == "function" then
-		pcall(function()
-			if not (typeof(isfolder) == "function" and isfolder(Config.FolderName)) then
-				makefolder(Config.FolderName)
-			end
-		end)
-	end
-end
-
-ensureHubFolder()
-
--- Cached image resolver so each URL is fetched/written once
-local AssetCache = {}
-local function resolveImageUrl(url, fileName)
-	if not url or url == "" then
-		return ""
-	end
-	if AssetCache[url] then
-		return AssetCache[url]
-	end
-	if typeof(getcustomasset) == "function" and typeof(writefile) == "function" and typeof(game.HttpGet) == "function" then
-		local filePath = Config.FolderName .. "/" .. fileName
-		local ok, assetId = pcall(function()
-			if typeof(isfile) == "function" and isfile(filePath) then
-				return getcustomasset(filePath)
-			end
-			local imageBytes = game:HttpGet(url)
-			writefile(filePath, imageBytes)
-			return getcustomasset(filePath)
-		end)
-		if ok and assetId and assetId ~= "" then
-			AssetCache[url] = assetId
-			return assetId
-		end
-	end
-	AssetCache[url] = url
-	return url
-end
-
-local function applyAsyncImage(imageObject, url, fileName, fallbackImage)
-	if not imageObject then
-		return
-	end
-	if fallbackImage and fallbackImage ~= "" then
-		imageObject.Image = fallbackImage
-	end
-	if not url or url == "" then
-		return
-	end
-	if AssetCache[url] then
-		imageObject.Image = AssetCache[url]
-		return
-	end
-	task.spawn(function()
-		local resolved = resolveImageUrl(url, fileName)
-		if imageObject and imageObject.Parent and resolved and resolved ~= "" then
-			imageObject.Image = resolved
-		end
-	end)
 end
 
 -- Remove previous instance if re-executed
@@ -297,6 +558,7 @@ MainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Active = true
+MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
 
 local MainCorner = Instance.new("UICorner")
@@ -322,10 +584,6 @@ BackgroundImage.ScaleType = Enum.ScaleType.Crop
 BackgroundImage.ZIndex = 0
 BackgroundImage.Parent = MainFrame
 
-local BackgroundCorner = Instance.new("UICorner")
-BackgroundCorner.CornerRadius = UDim.new(0, 14)
-BackgroundCorner.Parent = BackgroundImage
-
 local BackgroundTint = Instance.new("Frame")
 BackgroundTint.Name = "BackgroundTint"
 BackgroundTint.Size = UDim2.fromScale(1, 1)
@@ -335,10 +593,6 @@ BackgroundTint.BackgroundTransparency = math.clamp(Config.BackgroundTransparency
 BackgroundTint.BorderSizePixel = 0
 BackgroundTint.ZIndex = 1
 BackgroundTint.Parent = MainFrame
-
-local TintCorner = Instance.new("UICorner")
-TintCorner.CornerRadius = UDim.new(0, 14)
-TintCorner.Parent = BackgroundTint
 
 -- Top Minimalist Header Bar
 local TopBar = Instance.new("Frame")
@@ -371,16 +625,7 @@ BrandLogo.Image = ""
 BrandLogo.ScaleType = Enum.ScaleType.Crop
 BrandLogo.ZIndex = 4
 BrandLogo.Parent = TopBar
-
-local BrandLogoCorner = Instance.new("UICorner")
-BrandLogoCorner.CornerRadius = UDim.new(0, 10)
-BrandLogoCorner.Parent = BrandLogo
-
-local BrandLogoStroke = Instance.new("UIStroke")
-BrandLogoStroke.Color = Color3.fromRGB(255, 255, 255)
-BrandLogoStroke.Transparency = 0.45
-BrandLogoStroke.Thickness = 1
-BrandLogoStroke.Parent = BrandLogo
+Instance.new("UICorner", BrandLogo).CornerRadius = UDim.new(0, 10)
 
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.fromOffset(260, 22)
@@ -421,16 +666,7 @@ CloseButton.Font = Enum.Font.GothamBold
 CloseButton.AutoButtonColor = true
 CloseButton.ZIndex = 5
 CloseButton.Parent = TopBar
-
-local CloseCorner = Instance.new("UICorner")
-CloseCorner.CornerRadius = UDim.new(0, 8)
-CloseCorner.Parent = CloseButton
-
-local CloseStroke = Instance.new("UIStroke")
-CloseStroke.Color = Color3.fromRGB(255, 255, 255)
-CloseStroke.Transparency = 0.72
-CloseStroke.Thickness = 1
-CloseStroke.Parent = CloseButton
+Instance.new("UICorner", CloseButton).CornerRadius = UDim.new(0, 8)
 
 -- Left Slim Monochrome Rail
 local Rail = Instance.new("Frame")
@@ -479,22 +715,7 @@ ActiveNavButton.TextXAlignment = Enum.TextXAlignment.Left
 ActiveNavButton.AutoButtonColor = false
 ActiveNavButton.ZIndex = 4
 ActiveNavButton.Parent = Rail
-
-local ActiveNavCorner = Instance.new("UICorner")
-ActiveNavCorner.CornerRadius = UDim.new(0, 8)
-ActiveNavCorner.Parent = ActiveNavButton
-
-local ActiveIndicator = Instance.new("Frame")
-ActiveIndicator.Size = UDim2.fromOffset(4, 16)
-ActiveIndicator.Position = UDim2.fromOffset(8, 10)
-ActiveIndicator.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
-ActiveIndicator.BorderSizePixel = 0
-ActiveIndicator.ZIndex = 5
-ActiveIndicator.Parent = ActiveNavButton
-
-local IndicatorCorner = Instance.new("UICorner")
-IndicatorCorner.CornerRadius = UDim.new(1, 0)
-IndicatorCorner.Parent = ActiveIndicator
+Instance.new("UICorner", ActiveNavButton).CornerRadius = UDim.new(0, 8)
 
 local FooterInfo = Instance.new("TextLabel")
 FooterInfo.Size = UDim2.new(1, -24, 0, 42)
@@ -564,16 +785,7 @@ SearchBox.Font = Enum.Font.GothamMedium
 SearchBox.ClearTextOnFocus = false
 SearchBox.ZIndex = 5
 SearchBox.Parent = HeaderRow
-
-local SearchCorner = Instance.new("UICorner")
-SearchCorner.CornerRadius = UDim.new(0, 7)
-SearchCorner.Parent = SearchBox
-
-local SearchStroke = Instance.new("UIStroke")
-SearchStroke.Color = Color3.fromRGB(255, 255, 255)
-SearchStroke.Transparency = 0.76
-SearchStroke.Thickness = 1
-SearchStroke.Parent = SearchBox
+Instance.new("UICorner", SearchBox).CornerRadius = UDim.new(0, 7)
 
 local GridHolder = Instance.new("Frame")
 GridHolder.Size = UDim2.new(1, -6, 0, 0)
@@ -604,28 +816,7 @@ for i, gameInfo in ipairs(Config.Games) do
 	Card.ClipsDescendants = true
 	Card.ZIndex = 5
 	Card.Parent = GridHolder
-
-	local CardCorner = Instance.new("UICorner")
-	CardCorner.CornerRadius = UDim.new(0, 12)
-	CardCorner.Parent = Card
-
-	local CardStroke = Instance.new("UIStroke")
-	CardStroke.Color = Color3.fromRGB(255, 255, 255)
-	CardStroke.Transparency = isCurrentGame and 0.35 or 0.82
-	CardStroke.Thickness = isCurrentGame and 1.5 or 1
-	CardStroke.Parent = Card
-
-	local Gradient = Instance.new("UIGradient")
-	Gradient.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, gameInfo.AccentTop),
-		ColorSequenceKeypoint.new(1, gameInfo.AccentBottom),
-	})
-	Gradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.86),
-		NumberSequenceKeypoint.new(1, 0.18),
-	})
-	Gradient.Rotation = 135
-	Gradient.Parent = Card
+	Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 12)
 
 	local assetSlug = gameInfo.PlaceId and tostring(gameInfo.PlaceId) or ("name_" .. tostring(i))
 	local Icon = Instance.new("ImageLabel")
@@ -636,18 +827,8 @@ for i, gameInfo in ipairs(Config.Games) do
 	Icon.ScaleType = Enum.ScaleType.Crop
 	Icon.ZIndex = 6
 	Icon.Parent = Card
-
-	applyAsyncImage(Icon, gameInfo.IconUrl, "game_" .. assetSlug .. ".jpeg", Config.LogoUrl)
-
-	local IconCorner = Instance.new("UICorner")
-	IconCorner.CornerRadius = UDim.new(0, 10)
-	IconCorner.Parent = Icon
-
-	local IconStroke = Instance.new("UIStroke")
-	IconStroke.Color = Color3.fromRGB(255, 255, 255)
-	IconStroke.Transparency = 0.65
-	IconStroke.Thickness = 1
-	IconStroke.Parent = Icon
+	Instance.new("UICorner", Icon).CornerRadius = UDim.new(0, 10)
+	applyImage(Icon, gameInfo.IconUrl, "game_" .. assetSlug .. ".jpeg", Config.LogoUrl)
 
 	local GameTitle = Instance.new("TextLabel")
 	GameTitle.Size = UDim2.new(1, -82, 0, 24)
@@ -663,9 +844,7 @@ for i, gameInfo in ipairs(Config.Games) do
 	GameTitle.Parent = Card
 
 	local idLabel = gameInfo.PlaceId and ("ID " .. tostring(gameInfo.PlaceId)) or "NAME MATCH"
-	local statusText = isCurrentGame
-		and (idLabel .. "  •  ACTIVE MATCH")
-		or (idLabel .. "  •  AVAILABLE")
+	local statusText = isCurrentGame and (idLabel .. "  •  ACTIVE MATCH") or (idLabel .. "  •  AVAILABLE")
 
 	local PlaceTag = Instance.new("TextLabel")
 	PlaceTag.Size = UDim2.new(1, -82, 0, 18)
@@ -680,7 +859,6 @@ for i, gameInfo in ipairs(Config.Games) do
 	PlaceTag.ZIndex = 6
 	PlaceTag.Parent = Card
 
-	-- Crisp High-Contrast Black/White Action Button
 	local RunButton = Instance.new("TextButton")
 	RunButton.Size = UDim2.new(1, -28, 0, 38)
 	RunButton.Position = UDim2.new(0, 14, 1, -52)
@@ -694,19 +872,10 @@ for i, gameInfo in ipairs(Config.Games) do
 	RunButton.AutoButtonColor = true
 	RunButton.ZIndex = 6
 	RunButton.Parent = Card
-
-	local RunCorner = Instance.new("UICorner")
-	RunCorner.CornerRadius = UDim.new(0, 8)
-	RunCorner.Parent = RunButton
-
-	local RunStroke = Instance.new("UIStroke")
-	RunStroke.Color = Color3.fromRGB(255, 255, 255)
-	RunStroke.Transparency = isCurrentGame and 1 or 0.65
-	RunStroke.Thickness = 1
-	RunStroke.Parent = RunButton
+	Instance.new("UICorner", RunButton).CornerRadius = UDim.new(0, 8)
 
 	RunButton.MouseButton1Click:Connect(function()
-		executeGameScript(gameInfo, RunButton)
+		executeGameScript(gameInfo, RunButton, false)
 	end)
 
 	table.insert(builtCards, {
@@ -732,7 +901,7 @@ end
 
 SearchBox:GetPropertyChangedSignal("Text"):Connect(applyGameFilter)
 
--- Helper to make any GUI element draggable anywhere on screen (Touch + Mouse)
+-- Draggable helper (Touch + Mouse)
 local function makeDraggable(targetFrame, onTap)
 	local dragging = false
 	local activeInput = nil
@@ -784,7 +953,7 @@ local function makeDraggable(targetFrame, onTap)
 	end)
 end
 
--- Draggable Floating Toggle Button (Touch + Mouse) with Custom Logo
+-- Draggable Floating Toggle Button
 local FloatingToggle = Instance.new("ImageButton")
 FloatingToggle.Name = "FloatingToggle"
 FloatingToggle.Size = UDim2.fromOffset(54, 54)
@@ -797,10 +966,7 @@ FloatingToggle.AutoButtonColor = false
 FloatingToggle.Active = true
 FloatingToggle.ZIndex = 20
 FloatingToggle.Parent = ScreenGui
-
-local ToggleCorner = Instance.new("UICorner")
-ToggleCorner.CornerRadius = UDim.new(0, 14)
-ToggleCorner.Parent = FloatingToggle
+Instance.new("UICorner", FloatingToggle).CornerRadius = UDim.new(0, 14)
 
 local ToggleStroke = Instance.new("UIStroke")
 ToggleStroke.Color = Color3.fromRGB(255, 255, 255)
@@ -808,10 +974,10 @@ ToggleStroke.Transparency = 0.2
 ToggleStroke.Thickness = 1.5
 ToggleStroke.Parent = FloatingToggle
 
--- Load brand logo & background in parallel without blocking UI appearance
-applyAsyncImage(BrandLogo, Config.LogoUrl, "kerr_hub_logo.jpeg", Config.LogoUrl)
-applyAsyncImage(FloatingToggle, Config.LogoUrl, "kerr_hub_logo.jpeg", Config.LogoUrl)
-applyAsyncImage(BackgroundImage, Config.BackgroundUrl, "kerr_hub_bg.jpeg", Config.BackgroundUrl)
+-- Apply logo, background, and panel toggle icon
+applyImage(BrandLogo, Config.LogoUrl, "kerr_hub_logo.jpeg", Config.LogoUrl)
+applyImage(FloatingToggle, Config.LogoUrl, "kerr_hub_logo.jpeg", Config.LogoUrl)
+applyImage(BackgroundImage, Config.BackgroundUrl, "kerr_hub_bg.jpeg", Config.BackgroundUrl)
 
 local function setHubVisible(state)
 	MainFrame.Visible = state
@@ -828,9 +994,14 @@ makeDraggable(FloatingToggle, function()
 	setHubVisible(not MainFrame.Visible)
 end)
 
--- Toggle visibility with RightShift
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if not gameProcessed and input.KeyCode == Enum.KeyCode.RightShift then
 		setHubVisible(not MainFrame.Visible)
 	end
+end)
+
+-- Play loading screen synced to audio length, then open hub (and stop audio on close)
+task.spawn(function()
+	playAudioSyncedLoading(Config.HubName, Config.Subtitle, "Getting the hub ready", "Syncing with audio")
+	setHubVisible(true)
 end)
